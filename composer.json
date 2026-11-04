@@ -1,36 +1,52 @@
 {
     "name": "finatto/license-client",
-    "description": "",
+    "description": "Cliente Laravel da API de chaves do finatto-financeiro.",
     "type": "library",
     "license": "proprietary",
     "require": {
-        "php": "^8.3",
-        "illuminate/support": "^13.0",
-        "illuminate/http": "^13.0",
-        "illuminate/cache": "^13.0",
-        "illuminate/contracts": "^13.0",
-        "nesbot/carbon": "^3.0",
-        "paragonie/paseto": "^3.5"
+        "php": "^8.2",
+        "ext-sodium": "*",
+        "firebase/php-jwt": "^6.11|^7.0",
+        "illuminate/console": "^12.0|^13.0",
+        "illuminate/database": "^12.0|^13.0",
+        "illuminate/http": "^12.0|^13.0",
+        "illuminate/support": "^12.0|^13.0",
+        "nesbot/carbon": "^3.0"
     },
     "require-dev": {
-        "laravel/framework": "^13.0",
-        "phpstan/phpstan": "^2.0",
-        "phpunit/phpunit": "^12"
+        "larastan/larastan": "^3.0",
+        "orchestra/testbench": "^10.0|^11.0",
+        "phpunit/phpunit": "^11.5|^12.0"
     },
     "autoload": {
         "psr-4": {
             "Finatto\\LicenseClient\\": "src/"
         }
     },
+    "autoload-dev": {
+        "psr-4": {
+            "Finatto\\LicenseClient\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "check": [
+            "@composer validate --strict",
+            "vendor/bin/phpstan analyse --memory-limit=1G",
+            "vendor/bin/phpunit"
+        ]
+    },
     "extra": {
         "laravel": {
             "providers": [
-                "Finatto\\LicenseClient\\LicenseClientServiceProvider"
+                "Finatto\\LicenseClient\\FinattoKeyServiceProvider"
             ],
             "aliases": {
-                "License": "Finatto\\LicenseClient\\Facades\\License"
+                "FinattoKey": "Finatto\\LicenseClient\\Facades\\FinattoKey"
             }
         }
+    },
+    "config": {
+        "sort-packages": true
     },
     "minimum-stability": "stable",
     "prefer-stable": true

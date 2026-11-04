@@ -1,83 +1,111 @@
-# Finatto License Client
+# Finatto Key Client
 
-Laravel package used by Finatto products to activate and consume licenses. It
-talks only to the key-service. The private key is generated locally, stored with
-restricted filesystem permissions, and never sent over the network.
+Pacote Laravel que integra um software com a API de chaves do finatto-financeiro
+(`https://financeiro.steersync.com.br`). Ele ativa a chave, valida uma vez por dia,
+confere a assinatura do JWT e guarda tudo no banco da aplicação.
 
-## Install
+Laravel 12 ou 13, PHP 8.2+ com `ext-sodium`. Não há arquivo de configuração.
+
+## Instalar
 
 ```bash
 composer require finatto/license-client
-php artisan vendor:publish --tag=license-client-config
+php artisan migrate
 ```
 
-The production key-service URLs are the defaults. They can be overridden when
-needed:
+A migration cria a tabela `finatto_keys`, com uma linha por dono da chave. No
+steersync, o dono é o workspace. Cada linha guarda a chave, o CNPJ, a instância, o
+último token e o JWKS.
 
-```dotenv
-FINATTO_KEY_SERVICE_URL=https://key-service.memphislab.com.br
-FINATTO_KEY_SERVICE_LICENSE_URL=https://key-service.memphislab.com.br:8443
-```
+## Configurar em código
 
-## Activate once
-
-The license-manager provisions `FINATTO_LICENSE_ACTIVATION_VOUCHER`. The client
-uses only that voucher; the key-service resolves and returns the license serial.
+No `AppServiceProvider::boot()`, informe o token do software, criado em
+**Integrações** no financeiro, e o model dono da chave:
 
 ```php
-use Finatto\LicenseClient\Facades\License;
+use App\Models\Workspace;
+use Finatto\LicenseClient\Facades\FinattoKey;
 
-$activation = License::activate(config('services.finatto.activation_voucher'));
-$activation->serial;
+FinattoKey::configure('fnt_...', Workspace::class);
+
+FinattoKey::reportUsing(fn (Workspace $workspace): array => [
+    'units' => $workspace->companies()->count(),
+    'active_users' => $workspace->members()->where('status', 'active')->count(),
+]);
 ```
 
-After activation, the certificate, private key and pinned PASETO public keys are
-kept in `storage/app/finatto-license`. Persist this directory across deployments
-and never commit or expose it.
+`reportUsing` é opcional. Os valores chegam na tela de Saúde da chave. Para apontar
+para outro ambiente, passe a URL: `FinattoKey::configure('fnt_...', Workspace::class, 'http://localhost:8000')`.
 
-## Use the license
+## Ativar
+
+O suporte ativa uma vez por workspace, com a chave e o CNPJ do cliente no financeiro:
+
+```bash
+php artisan finatto-key:activate 12 FNTCH-7K2MQ-9XHTD 66419483000171
+```
+
+Ou pela aplicação, numa tela própria:
 
 ```php
-License::isActivated();
-License::serial();
-License::isActive();
-License::product();                 // "frota"
-License::productData();             // key, plan, status, environment, is_trial
-License::licenseKey();              // activation serial
-License::plan();                    // "enterprise"
-License::status();
-License::isTrial();
-License::inGracePeriod();
-
-License::hasEntitlement('tracking');
-License::entitlement('tracking');
-License::integerLimit('concurrent-users');
-License::allowsUsage('concurrent-users', $activeUsers);
-
-License::hasFeature('new-dashboard');
-License::hasCanaryFeature('route-canary');
-License::hasAnyFeature(['route-canary', 'beta-map']);
-License::hasAllFeatures(['new-dashboard', 'route-canary']);
-License::canaryFeatures();
-
-License::tenant();
-License::setting('system_url');
+FinattoKey::for($workspace)->activate($serial, $cnpj);
 ```
 
-`snapshot()` returns the cached, verified license. `fresh()` forces a network
-refresh. Both throw on activation, network, signature or license errors. For
-non-critical UI paths, `trySnapshot()` returns `null` on failure. Authorization
-checks should use the strict methods and fail closed.
+- A instância é `host do APP_URL/workspace-{id}`. Use `--instance=` ou o terceiro argumento para trocar.
+- Chave de desenvolvimento não tem CNPJ: `php artisan finatto-key:activate 12 FNTCH-...`.
+- Ativar de novo no mesmo workspace é seguro. A mesma chave em outro workspace recebe `instance_conflict`.
+- Se uma nova ativação for recusada, a ativação anterior do workspace continua valendo.
+
+## Usar
 
 ```php
-$license = License::snapshot();
+$key = FinattoKey::for($workspace);
 
-$license->entitlements;
-$license->limits;
-$license->features();
-$license->expiresAt;
-$license->graceEndsAt();
+$key->isUsable();                       // estado active ou expiring
+$key->hasModule('vehicles');            // em qualquer produto da chave
+$key->hasModule('vehicles', 'frota');   // num produto específico
+$key->feature('policy-password', false);
+$key->allowsUnits($workspace->companies()->count() + 1);   // antes de criar empresa, filial ou unidade
+$key->allowsUsers($activeUsers);
+
+$payload = $key->payload();
+
+$payload->state;          // KeyState::Active, Expiring, AwaitingActivation, BlockedExpired, BlockedManual
+$payload->blockReason;
+$payload->validUntil;
+$payload->accessLimit;    // usuários ativos. null = sem limite
+$payload->unitsLimit;     // empresas, filiais e unidades. null = sem limite
+$payload->isDevelopment();
+$payload->client;         // id, legal_name, trade_name, document. null em chave de desenvolvimento
+$payload->modules;        // ['frota' => ['vehicles', 'drivers']]
+$payload->features;
 ```
 
-Use `License::deactivate()` only when intentionally removing the local client
-certificate and private key.
+`isUsable`, `hasModule`, `feature`, `allowsUnits` e `allowsUsers` nunca lançam
+exceção. Sem chave válida, eles negam ou devolvem o padrão. `payload()` lança
+`KeyException`, com o código em `$exception->error`.
+
+A API não decide nada. Chave bloqueada chega como bloqueada, e o software decide o
+que fazer com o estado, os módulos, os limites e o ambiente.
+
+## Validação e falhas
+
+- O pacote agenda `finatto-key:validate` todo dia às 03:17 para todas as chaves ativadas. Basta o scheduler do Laravel estar rodando.
+- `payload()` também revalida sozinho quando o token tem mais de 24 h.
+- Se a API não responder, o último token segue valendo até o `exp`, que é de 48 h. A nova tentativa acontece no máximo uma vez por hora por workspace.
+- Se a API responder `key_not_found`, `instance_conflict` ou `not_activated`, o token do workspace é apagado. O workspace precisa de nova ativação.
+
+## Comandos
+
+| Comando | Uso |
+|---|---|
+| `finatto-key:activate {owner} {key} {document?} {--instance=}` | Ativa a chave de um workspace |
+| `finatto-key:validate` | Valida agora todas as chaves ativadas |
+| `finatto-key:status` | Lista as chaves do banco sem chamar a API |
+
+## Desenvolvimento
+
+```bash
+composer install
+composer check
+```
