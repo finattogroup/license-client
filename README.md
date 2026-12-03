@@ -1,111 +1,157 @@
-# Finatto Key Client
+# Finatto License Client
 
-Pacote Laravel que integra um software com a API de chaves do finatto-financeiro
-(`https://financeiro.steersync.com.br`). Ele ativa a chave, valida uma vez por dia,
-confere a assinatura do JWT e guarda tudo no banco da aplicação.
-
-Laravel 12 ou 13, PHP 8.2+ com `ext-sodium`. Não há arquivo de configuração.
+Pacote Laravel para o SteerSync saber se um ambiente (workspace) tem acesso. O financeiro decide; o pacote
+guarda a última resposta válida e obedece. **Falta de informação nunca bloqueia: só bloqueia um "não" válido, já guardado.**
 
 ## Instalar
 
-```bash
+```sh
 composer require finatto/license-client
 php artisan migrate
 ```
 
-A migration cria a tabela `finatto_keys`, com uma linha por dono da chave. No
-steersync, o dono é o workspace. Cada linha guarda a chave, o CNPJ, a instância, o
-último token e o JWKS.
+O pacote registra sozinho a migration, os comandos e o agendamento de `access:sync` (a cada 10 minutos).
+O agendador do Laravel (`schedule:run`) precisa estar rodando.
 
-## Configurar em código
+## Configurar
 
-No `AppServiceProvider::boot()`, informe o token do software, criado em
-**Integrações** no financeiro, e o model dono da chave:
+No `boot` do `AppServiceProvider`. O endereço vem do `config/` ou do `.env`, nunca escrito no código
+(`config('services.financeiro.url')`, lendo `FINANCEIRO_URL`). Exemplo para o SteerSync:
 
 ```php
 use App\Models\Workspace;
-use Finatto\LicenseClient\Facades\FinattoKey;
+use Finatto\LicenseClient\Facades\FinattoAccess;
 
-FinattoKey::configure('fnt_...', Workspace::class);
-
-FinattoKey::reportUsing(fn (Workspace $workspace): array => [
-    'units' => $workspace->companies()->count(),
-    'active_users' => $workspace->members()->where('status', 'active')->count(),
-]);
+FinattoAccess::configure(
+    url: config('services.financeiro.url'),            // sem a variável, o pacote só não consulta
+    owner: Workspace::class,                           // o model do ambiente
+    name: 'nome',                                      // atributo com o nome do ambiente
+    report: fn (Workspace $workspace): array => [      // opcional: números de uso para o financeiro
+        // Veiculo usa SoftDeletes: os excluídos já ficam de fora.
+        'vehicles_active' => $workspace->veiculos()->where('status', 'A')->count(),
+        'vehicles_inactive' => $workspace->veiculos()->where('status', 'I')->count(),
+    ],
+    passes: fn () => auth()->user()?->is_staff,        // opcional: quem sempre passa (qualquer valor "verdadeiro")
+);
 ```
 
-`reportUsing` é opcional. Os valores chegam na tela de Saúde da chave. Para apontar
-para outro ambiente, passe a URL: `FinattoKey::configure('fnt_...', Workspace::class, 'http://localhost:8000')`.
+Em produção a URL precisa ser `https`.
 
-## Ativar
+O que vai e volta (contrato completo em `tests/fixtures/access-contract.json`):
 
-O suporte ativa uma vez por workspace, com a chave e o CNPJ do cliente no financeiro:
-
-```bash
-php artisan finatto-key:activate 12 FNTCH-7K2MQ-9XHTD 66419483000171
-```
-
-Ou pela aplicação, numa tela própria:
-
-```php
-FinattoKey::for($workspace)->activate($serial, $cnpj);
-```
-
-- A instância é `host do APP_URL/workspace-{id}`. Use `--instance=` ou o terceiro argumento para trocar.
-- Chave de desenvolvimento não tem CNPJ: `php artisan finatto-key:activate 12 FNTCH-...`.
-- Ativar de novo no mesmo workspace é seguro. A mesma chave em outro workspace recebe `instance_conflict`.
-- Se uma nova ativação for recusada, a ativação anterior do workspace continua valendo.
+- Pedido: `POST {url}/api/v1/access` com `Authorization: Bearer <chave>`. O corpo leva
+  `workspace` (`id`, `name`) e `report`. O `report` é o que o callback devolve, mais `enforcing`
+  (o pacote preenche: `true` se o modo bloqueia e não há emergência). Campos de uso do contrato:
+  `vehicles_active`, `vehicles_inactive`, `tires_last_used_on`, `checklist_last_used_on`,
+  `maintenance_last_used_on`, `fines_last_used_on` (data `AAAA-MM-DD` ou `null`).
+- Resposta: `{"active": true, "modules": {"tires": true, "checklist": true, "maintenance": false, "fines": false}}`.
 
 ## Usar
 
 ```php
-$key = FinattoKey::for($workspace);
+use Finatto\LicenseClient\AccessMode;
+use Finatto\LicenseClient\Facades\FinattoAccess;
 
-$key->isUsable();                       // estado active ou expiring
-$key->hasModule('vehicles');            // em qualquer produto da chave
-$key->hasModule('vehicles', 'frota');   // num produto específico
-$key->feature('policy-password', false);
-$key->allowsUnits($workspace->companies()->count() + 1);   // antes de criar empresa, filial ou unidade
-$key->allowsUsers($activeUsers);
-
-$payload = $key->payload();
-
-$payload->state;          // KeyState::Active, Expiring, AwaitingActivation, BlockedExpired, BlockedManual
-$payload->blockReason;
-$payload->validUntil;
-$payload->accessLimit;    // usuários ativos. null = sem limite
-$payload->unitsLimit;     // empresas, filiais e unidades. null = sem limite
-$payload->isDevelopment();
-$payload->client;         // id, legal_name, trade_name, document. null em chave de desenvolvimento
-$payload->modules;        // ['frota' => ['vehicles', 'drivers']]
-$payload->features;
+FinattoAccess::connect($workspace, $key);       // conecta a chave (consulta na hora; lança AccessException)
+FinattoAccess::allows($workspace);              // o ambiente tem acesso?
+FinattoAccess::allows($workspace, 'tires');     // e o módulo "tires"?
+FinattoAccess::setMode($workspace, AccessMode::BlockModules);
 ```
 
-`isUsable`, `hasModule`, `feature`, `allowsUnits` e `allowsUsers` nunca lançam
-exceção. Sem chave válida, eles negam ou devolvem o padrão. `payload()` lança
-`KeyException`, com o código em `$exception->error`.
+`allows` nunca lança e nunca usa a rede: lê só o banco. Sem chave, sem resposta, sem dono (`null`) ou com qualquer erro,
+devolve `true`. Passe o model ou o id inteiro já carregado, nunca texto vindo da URL.
 
-A API não decide nada. Chave bloqueada chega como bloqueada, e o software decide o
-que fazer com o estado, os módulos, os limites e o ambiente.
+### Painel (Livewire)
 
-## Validação e falhas
+Redirecione para uma página "Acesso suspenso". O Livewire ignora outros tipos de resposta.
 
-- O pacote agenda `finatto-key:validate` todo dia às 03:17 para todas as chaves ativadas. Basta o scheduler do Laravel estar rodando.
-- `payload()` também revalida sozinho quando o token tem mais de 24 h.
-- Se a API não responder, o último token segue valendo até o `exp`, que é de 48 h. A nova tentativa acontece no máximo uma vez por hora por workspace.
-- Se a API responder `key_not_found`, `instance_conflict` ou `not_activated`, o token do workspace é apagado. O workspace precisa de nova ativação.
+```php
+public function handle(Request $request, Closure $next, ?string $module = null): Response
+{
+    $workspaceId = (int) session('current_workspace_id');
 
-## Comandos
+    if (! FinattoAccess::allows($workspaceId) || ($module !== null && ! FinattoAccess::allows($workspaceId, $module))) {
+        return redirect()->route('acesso.suspenso');
+    }
 
-| Comando | Uso |
+    return $next($request);
+}
+```
+
+### Aplicativo (API)
+
+Responda **423** com o código `ACCESS_SUSPENDED`, só nas leituras. Nunca responda 401, 403, 404, 409 ou 422 por causa
+de acesso: o aplicativo apaga dados ou encerra a sessão.
+
+```php
+public function handle(Request $request, Closure $next, ?string $module = null): Response
+{
+    $workspaceId = app(MobileContext::class)->workspaceId;
+    $allowed = FinattoAccess::allows($workspaceId, $module);
+
+    if (! $allowed && $request->isMethodSafe()) {
+        return response()->json(['code' => 'ACCESS_SUSPENDED', 'message' => 'Acesso suspenso.'], 423);
+    }
+
+    return $next($request);
+}
+```
+
+## Modos
+
+Os modos valem para qualquer software que use o pacote, não só o SteerSync. Cada ambiente começa em `Observe`. Troque com `FinattoAccess::setMode($workspace, AccessMode::BlockModules)`.
+
+| Modo | O que faz com um "não" |
 |---|---|
-| `finatto-key:activate {owner} {key} {document?} {--instance=}` | Ativa a chave de um workspace |
-| `finatto-key:validate` | Valida agora todas as chaves ativadas |
-| `finatto-key:status` | Lista as chaves do banco sem chamar a API |
+| `Observe` | só registra no log; deixa passar |
+| `BlockSuspended` | bloqueia o ambiente suspenso; "não" de módulo só é registrado |
+| `BlockModules` | bloqueia o ambiente suspenso e cada módulo não contratado |
 
-## Desenvolvimento
+## Cortes retidos
 
-```bash
-composer install
-composer check
+Se mais de 3 ambientes perdem acesso no mesmo dia, as perdas novas ficam **retidas**: ninguém é cortado e o log
+avisa (`critical`). Depois de conferir:
+
+```php
+$records = FinattoAccess::held();                          // quem está retido; mostre `$record->held` na tela
+FinattoAccess::applyHeld($workspace, $record->held);       // aplica o corte, com o que a pessoa viu
+```
+
+Guarde `$record->held` ao mostrar a lista e passe de volta no clique. Se a retida mudou nesse meio tempo, o pacote
+lança `AccessException` ("confira de novo") e não muda nada.
+
+## Emergência
+
+Libera todos os ambientes de uma vez, sem usar o financeiro:
+
+```php
+FinattoAccess::release('Ana', 'Financeiro fora do ar');
+FinattoAccess::endRelease('Ana');
+```
+
+```sh
+php artisan access:release --by=Ana --reason="Financeiro fora do ar"
+php artisan access:release --off --by=Ana
+```
+
+Sem as opções, o comando pergunta. Sem interação e sem os dados, ele falha dizendo o que passar.
+
+## Quando o financeiro falha
+
+Rede fora do ar, timeout (5 s), redirecionamento, resposta fora do formato ou chave recusada: o pacote **mantém a
+resposta anterior**, anota o erro em `last_error` e avisa uma vez no log (`finatto-access`). Ninguém perde acesso por isso.
+`connect` com falha lança `AccessException` e não mexe na chave que já estava salva.
+
+## Avisos no log
+
+Todos os avisos saem no log do Laravel, com o prefixo `finatto-access`: erro ao consultar o financeiro (`error`),
+perdas retidas (`critical`), lembrete diário de emergência ligada ou retidas pendentes (`warning`) e, no modo Observar,
+os acessos que seriam negados (`info`). Não use um canal de log que fale com a rede (Slack, e-mail): ele deixaria as
+telas lentas. Acompanhe o arquivo de log com algo que o leia por fora (monitor de logs, alerta sobre `finatto-access`).
+
+## Testes
+
+```sh
+composer check     # valida o composer.json, roda o PHPStan (nível max) e o PHPUnit (SQLite)
+FINATTO_TEST_DB=mysql vendor/bin/phpunit   # mesma suíte num MySQL descartável em 127.0.0.1:33307
 ```
