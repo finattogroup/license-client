@@ -63,7 +63,8 @@ devolve `true`. Passe o model ou o id inteiro já carregado, nunca texto vindo d
 
 ### Painel (Livewire)
 
-Redirecione para uma página "Acesso suspenso". O Livewire ignora outros tipos de resposta.
+Redirecione para uma página "Acesso suspenso", que precisa ficar **fora** deste middleware, ou o redirecionamento não
+termina. O Livewire ignora outros tipos de resposta.
 
 ```php
 public function handle(Request $request, Closure $next, ?string $module = null): Response
@@ -80,12 +81,16 @@ public function handle(Request $request, Closure $next, ?string $module = null):
 
 ### Aplicativo (API)
 
-Responda **423** com o código `ACCESS_SUSPENDED`, só nas leituras. Nunca responda 401, 403, 404, 409 ou 422 por causa
-de acesso: o aplicativo apaga dados ou encerra a sessão.
+Responda **423** com o código `ACCESS_SUSPENDED`, só nas leituras. Nunca use 401, 403, 404, 409 ou 422 por causa de
+acesso. Login, troca de empresa, `/me`, `/users`, senha e logs ficam sempre abertos.
 
 ```php
 public function handle(Request $request, Closure $next, ?string $module = null): Response
 {
+    if ($request->is('api/me', 'api/users')) {   // as outras sempre abertas são envios, e já passam
+        return $next($request);
+    }
+
     $workspaceId = app(MobileContext::class)->workspaceId;
     $allowed = FinattoAccess::allows($workspaceId, $module);
 
