@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Finatto\LicenseClient\Tests\Fixtures;
+namespace Finatto\LicenseClient\Tests;
 
 use Illuminate\Database\Eloquent\Model;
 

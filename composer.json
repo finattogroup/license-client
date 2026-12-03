@@ -1,17 +1,14 @@
 {
     "name": "finatto/license-client",
-    "description": "Cliente Laravel da API de chaves do finatto-financeiro.",
+    "description": "Cliente Laravel da API de acesso do finatto-financeiro.",
     "type": "library",
     "license": "proprietary",
     "require": {
         "php": "^8.2",
-        "ext-sodium": "*",
-        "firebase/php-jwt": "^6.11|^7.0",
         "illuminate/console": "^12.0|^13.0",
         "illuminate/database": "^12.0|^13.0",
         "illuminate/http": "^12.0|^13.0",
-        "illuminate/support": "^12.0|^13.0",
-        "nesbot/carbon": "^3.0"
+        "illuminate/support": "^12.0|^13.0"
     },
     "require-dev": {
         "larastan/larastan": "^3.0",
@@ -38,10 +35,10 @@
     "extra": {
         "laravel": {
             "providers": [
-                "Finatto\\LicenseClient\\FinattoKeyServiceProvider"
+                "Finatto\\LicenseClient\\FinattoAccessServiceProvider"
             ],
             "aliases": {
-                "FinattoKey": "Finatto\\LicenseClient\\Facades\\FinattoKey"
+                "FinattoAccess": "Finatto\\LicenseClient\\Facades\\FinattoAccess"
             }
         }
     },

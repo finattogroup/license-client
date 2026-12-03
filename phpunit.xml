@@ -4,7 +4,7 @@
          bootstrap="vendor/autoload.php"
          colors="true">
     <testsuites>
-        <testsuite name="Finatto Key">
+        <testsuite name="Finatto Access">
             <directory>tests</directory>
         </testsuite>
     </testsuites>

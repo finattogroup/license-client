@@ -1,0 +1,22 @@
+{
+  "endpoint": "POST /api/v1/access",
+  "headers": { "Authorization": "Bearer <chave>", "Accept": "application/json" },
+  "request": {
+    "workspace": { "id": 12, "name": "Transportes Silva - Matriz" },
+    "report": {
+      "vehicles_active": 110,
+      "vehicles_inactive": 14,
+      "tires_last_used_on": "2026-12-03",
+      "checklist_last_used_on": "2026-12-03",
+      "maintenance_last_used_on": "2026-11-20",
+      "fines_last_used_on": null,
+      "enforcing": false
+    }
+  },
+  "responses": {
+    "active": { "status": 200, "body": { "active": true, "modules": { "tires": true, "checklist": true, "maintenance": false, "fines": false } } },
+    "inactive": { "status": 200, "body": { "active": false, "modules": { "tires": true, "checklist": true, "maintenance": false, "fines": false } } },
+    "unknown_or_replaced_key": { "status": 401, "body": { "message": "Chave não aceita." } },
+    "key_bound_to_another_workspace": { "status": 409, "body": { "message": "Chave em uso em outro ambiente." } }
+  }
+}
