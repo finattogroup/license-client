@@ -217,6 +217,23 @@ final class ReviewTest extends TestCase
         }
     }
 
+    #[Test]
+    public function a_held_answer_without_the_modules_that_were_on_keeps_the_old_answer_valid(): void
+    {
+        $workspaces = $this->makeWorkspaces(4);
+        foreach ($workspaces as $workspace) {
+            $this->addAnsweredRecord($workspace, ['active' => true, 'modules' => ['tires' => true, 'fines' => false]], 'block_modules');
+        }
+        $this->financeiroRepliesToAll($workspaces, ['active' => false, 'modules' => ['fines' => false]]);
+
+        FinattoAccess::sync();
+
+        foreach ($workspaces as $workspace) {
+            $this->assertTrue(FinattoAccess::allows($workspace, 'tires'));
+            $this->assertFalse(FinattoAccess::allows($workspace, 'fines'), 'A retida não libera o que já era negado.');
+        }
+    }
+
     // ------------------------------------------ 8. emergência exige quem e por quê
 
     /**

@@ -227,6 +227,11 @@ final class AccessStore
             $modules[$name] = AccessRecord::can($old, $name) || AccessRecord::can($new, $name);
         }
 
+        // Sem nenhum módulo ligado, a resposta seria inválida e liberaria tudo: mantém também os antigos.
+        if (! in_array(true, $modules, true)) {
+            $modules += $old['modules'];
+        }
+
         return ['active' => $old['active'] || $new['active'], 'modules' => $modules];
     }
 }
