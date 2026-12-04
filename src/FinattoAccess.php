@@ -50,7 +50,7 @@ final class FinattoAccess
     }
 
     /**
-     * Pode passar? Nunca lança e nunca usa a rede.
+     * Pode passar? Nunca lança e nunca fala com o financeiro.
      */
     public function allows(Model|int|string|null $owner, ?string $module = null): bool
     {

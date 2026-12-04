@@ -175,9 +175,9 @@ final class DecisionTest extends TestCase
 
         $this->get('/frota/7/pneus')->assertOk();
 
-        $info = $this->logged('info');
-        $tires = array_values(array_filter($info, fn (string $line): bool => str_contains($line, 'tires')));
-        $checklist = array_values(array_filter($info, fn (string $line): bool => str_contains($line, 'checklist')));
+        $warnings = $this->logged('warning');
+        $tires = array_values(array_filter($warnings, fn (string $line): bool => str_contains($line, 'tires')));
+        $checklist = array_values(array_filter($warnings, fn (string $line): bool => str_contains($line, 'checklist')));
 
         $this->assertCount(1, $tires, 'Uma vez por dono e módulo na requisição.');
         $this->assertCount(1, $checklist);
@@ -193,9 +193,9 @@ final class DecisionTest extends TestCase
 
         $this->assertTrue(FinattoAccess::allows($this->workspace, 'maintenance'));
 
-        $info = $this->logged('info');
-        $this->assertCount(1, $info);
-        $this->assertStringContainsString('maintenance', $info[0]);
+        $warnings = $this->logged('warning');
+        $this->assertCount(1, $warnings);
+        $this->assertStringContainsString('maintenance', $warnings[0]);
     }
 
     // ------------------------------------------------------- dono: três jeitos

@@ -7,16 +7,21 @@ namespace Finatto\LicenseClient;
 use Closure;
 use Finatto\LicenseClient\Models\AccessRecord;
 use Finatto\LicenseClient\Models\AccessRelease;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Throwable;
 
 /**
- * Decide se uma requisição passa. Vive uma requisição (scoped), nunca usa a rede
+ * Decide se uma requisição passa. Vive uma requisição (scoped), nunca fala com o financeiro
  * e nunca bloqueia por erro: só um "não" válido, já guardado, bloqueia.
  */
 final class AccessDecider
 {
+    /** Segundos entre dois registros do mesmo "não" (ambiente e módulo). */
+    private const NOTE_EVERY = 3600;
+
     private ?bool $released = null;
 
     /** @var array<string, AccessRecord|null> */
@@ -24,6 +29,9 @@ final class AccessDecider
 
     /** @var array<string, true> */
     private array $noted = [];
+
+    /** O cache falhou: não tenta de novo nesta requisição (cada tentativa pode esperar um timeout). */
+    private bool $cacheDown = false;
 
     /** Já registramos o erro desta requisição. */
     private bool $failed = false;
@@ -123,7 +131,8 @@ final class AccessDecider
     }
 
     /**
-     * Registra o "não" que passou, uma vez por dono e módulo na requisição.
+     * Registra o "não" que passou: uma vez por dono e módulo na requisição e, com o cache, uma vez por hora
+     * entre requisições e processos. Sem cache, registra uma vez por requisição. Nunca lança.
      */
     private function note(string $id, ?string $module): void
     {
@@ -134,11 +143,63 @@ final class AccessDecider
         }
 
         $this->noted[$once] = true;
-        Log::info('finatto-access: acesso que seria negado, mas passou.', [
-            'owner' => $id,
-            'module' => $module,
-            'route' => Route::current()?->uri(),
-        ]);
+
+        $route = Route::current()?->uri();
+
+        try {
+            // Nada de cache com transação aberta: com o cache no banco, um erro dele a desfaria.
+            DB::afterCommit(fn () => $this->write($id, $module, $route));
+        } catch (Throwable) {
+            // Registrar é secundário: nunca muda a decisão.
+        }
+    }
+
+    private function write(string $id, ?string $module, ?string $route): void
+    {
+        $key = 'finatto-access:noted:'.sha1($id.'|'.$module);
+
+        if ($this->recentlyNoted($key)) {
+            return;
+        }
+
+        try {
+            Log::warning('finatto-access: acesso que seria negado, mas passou.', ['owner' => $id, 'module' => $module, 'route' => $route]);
+        } catch (Throwable) {
+            // Não saiu: a próxima requisição tenta de novo.
+            $this->forgetNoted($key);
+        }
+    }
+
+    /**
+     * Marca o registro e diz se outra requisição já o fez na última hora. Com o cache com defeito, não.
+     */
+    private function recentlyNoted(string $key): bool
+    {
+        if ($this->cacheDown) {
+            return false;
+        }
+
+        try {
+            // add() também devolve falso quando não consegue gravar: só vale se a marca existe.
+            return ! Cache::add($key, true, self::NOTE_EVERY) && Cache::has($key);
+        } catch (Throwable) {
+            $this->cacheDown = true;
+
+            return false;
+        }
+    }
+
+    private function forgetNoted(string $key): void
+    {
+        if ($this->cacheDown) {
+            return;
+        }
+
+        try {
+            Cache::forget($key);
+        } catch (Throwable) {
+            $this->cacheDown = true;
+        }
     }
 
     /**
