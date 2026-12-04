@@ -10,8 +10,23 @@ composer require finatto/license-client
 php artisan migrate
 ```
 
-O pacote registra sozinho a migration, os comandos e o agendamento de `access:sync` (a cada 10 minutos).
-O agendador do Laravel (`schedule:run`) precisa estar rodando.
+O pacote registra sozinho a migration, os comandos e o agendamento de `access:sync`.
+
+### Agendamento
+
+O `access:sync` roda a cada 10 minutos, nos minutos 3, 13, 23... (`3-59/10 * * * *`), com `withoutOverlapping(15)`. Ele
+é agendado com `$schedule->call(...)` (nome `access:sync`), não com `$schedule->command(...)`: a saída de um comando
+agendado é descartada (`/dev/null`), e com ela sumiriam os avisos do sync. Rodando dentro do processo do `schedule:run`,
+os avisos vão para o log do Laravel e, com `LOG_CHANNEL=stderr`, para o log do container. Por isso não há processo em
+segundo plano: a chamada roda no próprio `schedule:run` e atrasa só as rotinas agendadas para o mesmo minuto. Uma
+exceção no sync é reportada e não derruba as outras rotinas; um erro fatal (falta de memória) derruba as daquele minuto.
+O comando manual `php artisan access:sync` continua existindo.
+
+Isso exige:
+
+- o agendador rodando (`schedule:work` ou o cron de `schedule:run` a cada minuto);
+- o log do processo do agendador visível (ex.: a saída do container do agendador; com `schedule:work`, sai no stdout).
+  Se esse log não for lido, os avisos do sync não serão vistos.
 
 ## Configurar
 
@@ -58,8 +73,9 @@ FinattoAccess::allows($workspace, 'tires');     // e o módulo "tires"?
 FinattoAccess::setMode($workspace, AccessMode::BlockModules);
 ```
 
-`allows` nunca lança e nunca usa a rede: lê só o banco. Sem chave, sem resposta, sem dono (`null`) ou com qualquer erro,
-devolve `true`. Passe o model ou o id inteiro já carregado, nunca texto vindo da URL.
+`allows` nunca lança e nunca fala com o financeiro: decide pelo banco (o Cache só limita os avisos no log). Sem chave,
+sem resposta, sem dono (`null`) ou com qualquer erro, devolve `true`. Passe o model ou o id inteiro já carregado, nunca
+texto vindo da URL.
 
 ### Painel (Livewire)
 
@@ -149,10 +165,13 @@ resposta anterior**, anota o erro em `last_error` e avisa uma vez no log (`finat
 
 ## Avisos no log
 
-Todos os avisos saem no log do Laravel, com o prefixo `finatto-access`: erro ao consultar o financeiro (`error`),
-perdas retidas (`critical`), lembrete diário de emergência ligada ou retidas pendentes (`warning`) e, no modo Observar,
-os acessos que seriam negados (`info`). Não use um canal de log que fale com a rede (Slack, e-mail): ele deixaria as
-telas lentas. Acompanhe o arquivo de log com algo que o leia por fora (monitor de logs, alerta sobre `finatto-access`).
+Todos os avisos saem no log do Laravel, com o prefixo `finatto-access`: erro ao consultar o financeiro (`error`), perdas
+retidas (`critical`), lembrete diário de emergência ligada ou retidas pendentes (`warning`) e, no modo Observar, os
+acessos que seriam negados (`warning`, para aparecer com `LOG_LEVEL=warning` em produção). Esse último sai no máximo uma
+vez por hora para cada ambiente e módulo, somando todas as requisições e processos (usa o Cache do Laravel, com
+`Cache::add`). Se o cache falhar, registra uma vez por requisição, e a decisão de acesso não muda. Não use um canal de
+log que fale com a rede (Slack, e-mail): ele deixaria as telas lentas. Acompanhe o arquivo de log com algo que o leia
+por fora (monitor de logs, alerta sobre `finatto-access`).
 
 ## Testes
 

@@ -23,7 +23,12 @@ final class FinattoAccessServiceProvider extends ServiceProvider
         $this->commands([SyncCommand::class, ReleaseCommand::class]);
 
         $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
-            $schedule->command('access:sync')->everyTenMinutes()->withoutOverlapping(15)->runInBackground();
+            // call(), não command(): a saída de um comando agendado vai para /dev/null e os avisos do sync sumiriam.
+            // Minutos 3, 13, 23...: a chamada atrasa só as rotinas do mesmo minuto.
+            $schedule->call(fn () => $this->app->make(FinattoAccess::class)->sync())
+                ->name('access:sync')
+                ->cron('3-59/10 * * * *')
+                ->withoutOverlapping(15);
         });
     }
 }
