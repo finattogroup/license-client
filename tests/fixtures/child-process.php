@@ -23,7 +23,7 @@ use Orchestra\Testbench\Foundation\Application;
 
 require __DIR__.'/../../vendor/autoload.php';
 
-[, $command] = $argv;
+[, $command] = $argv ?? ['', ''];
 
 $app = Application::create(options: ['extra' => ['providers' => [FinattoAccessServiceProvider::class]]]);
 $app->make(Kernel::class)->bootstrap();

@@ -43,7 +43,7 @@ abstract class TestCase extends Orchestra
     /** @var list<MessageLogged> */
     protected array $logs = [];
 
-    private ?Closure $financeiro = null;
+    private Closure $financeiro;
 
     protected function setUp(): void
     {

@@ -39,7 +39,7 @@ final class RealServerTest extends TestCase
             $status = proc_get_status($this->process);
             if ($status['running']) {
                 // O servidor embutido pode estar dormindo numa resposta lenta: mata o processo todo.
-                posix_kill($status['pid'], SIGKILL);
+                posix_kill($status['pid'], 9); // SIGKILL, sem depender da extensão pcntl
             }
             proc_close($this->process);
         }
